@@ -321,7 +321,41 @@
 
 .choice-button:disabled{opacity:.63;cursor:default;background:#f5f7f4;pointer-events:none}
 
-</style></head>
+</style><style>
+  .summary-button {text-transform:none!important;font-weight:650!important;letter-spacing:normal!important;}
+  .summary-content {padding-top:4px!important;color:var(--ink)!important;}
+  .summary-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:15px;}
+  .summary-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:16px;}
+  .summary-stat {border:1px solid var(--border);border-radius:9px;padding:10px 9px;background:var(--surface);min-width:0;}
+  .summary-stat strong {display:block;font-size:23px;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--green);overflow-wrap:anywhere;}
+  .summary-stat span {font-size:11px;color:var(--subtle);line-height:1.35;}
+  .summary-note {font-size:12px;color:var(--subtle);line-height:1.45;margin:5px 0 11px!important;}
+  .summary-scroll {overflow-x:auto;max-width:100%;border:1px solid var(--border);border-radius:9px;}
+  .summary-table {border-collapse:collapse;width:100%;min-width:420px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums;}
+  .summary-table th {background:#edf3ee;color:var(--ink);font-weight:700;text-align:right;line-height:1.25;}
+  .summary-table td,.summary-table th {padding:9px 9px;border-bottom:1px solid var(--border);white-space:nowrap;}
+  .summary-table tbody tr:nth-child(even) {background:#f7f9f6;}
+  .summary-table tbody tr:last-child td {border-bottom:0;}
+  .summary-table tfoot {background:#edf3ee;font-weight:700;}
+  .summary-table .s-remember {color:var(--good);}
+  .summary-table .s-partial {color:var(--amber);}
+  .summary-table .s-forgot {color:var(--red);}
+  .summary-table .s-count {font-weight:700;color:var(--green);}
+  .summary-title {margin-bottom:4px;}
+  .summary-stage-table {min-width:0!important;}
+  .summary-stage-table th:first-child {text-align:left;white-space:normal;}
+  .summary-stage-table tbody th {background:inherit;font-weight:500;line-height:1.4;}
+  .summary-stage-table .stage-percent {color:var(--subtle);}
+  .summary-stage-table .stage-unseen {color:var(--subtle);}
+  @media(max-width:600px) {
+    .header-actions {flex-wrap:wrap;justify-content:flex-end;gap:6px;}
+    .summary-controls {grid-template-columns:1fr;gap:8px;}
+    .summary-stats {grid-template-columns:repeat(2,minmax(0,1fr));}
+    .summary-table {font-size:12px;min-width:370px;}
+    .summary-table td,.summary-table th {padding:8px 6px;}
+  }
+</style>
+</head>
 <body>
 <noscript>Ative o JavaScript para jogar.</noscript>
 <div id="app" v-cloak>
@@ -336,6 +370,7 @@
           </div>
         </div>
         <div class="header-actions">
+          <v-btn id="show-summary" small outlined color="primary" class="summary-button" @click="openSummary">Sumário</v-btn>
           <v-checkbox v-model="debugMode" class="debug-toggle" label="Modo debug" color="primary" hide-details></v-checkbox>
           <v-btn class="reset-button" text small @click="requestReset" :disabled="!draftCount">Nova sessão</v-btn>
         </div>
@@ -524,6 +559,93 @@
           </table>
         </div>
       </v-card>
+      <v-dialog v-model="summaryOpen" max-width="780" scrollable>
+        <v-card v-if="summaryOpen" class="panel" aria-label="Sumário do estudo">
+          <v-card-title class="dialog-title summary-title">Sumário do estudo</v-card-title>
+          <v-card-text class="summary-content">
+            <div class="summary-controls">
+              <div>
+                <label for="summary-scope" class="filter-label">Vocabulário considerado</label>
+                <select id="summary-scope" v-model="summaryScope" class="filter-select">
+                  <option value="all">Todos os cartões</option>
+                  <option value="filtered">Filtros selecionados</option>
+                </select>
+              </div>
+              <div>
+                <label for="summary-view" class="filter-label">Agrupamento</label>
+                <select id="summary-view" v-model="summaryView" class="filter-select">
+                  <option value="distribution">Por categoria de avaliação</option>
+                  <option value="combination">Por combinação das três contagens</option>
+                  <option value="stages">Por estágio de aprendizado</option>
+                </select>
+              </div>
+            </div>
+            <div class="summary-stats" aria-live="polite">
+              <div class="summary-stat"><strong>{{ formatSummary(summaryData.total) }}</strong><span>Cartões na seleção</span></div>
+              <div class="summary-stat"><strong>{{ formatSummary(summaryData.studied) }}</strong><span>Cartões estudados</span></div>
+              <div class="summary-stat"><strong>{{ formatSummary(summaryData.unseen) }}</strong><span>Nunca estudados</span></div>
+              <div class="summary-stat"><strong>{{ formatSummary(summaryData.attempts) }}</strong><span>Avaliações acumuladas</span></div>
+            </div>
+            <p v-if="historyMode==='memory'" class="history-note history-unsaved">Armazenamento indisponível: o sumário considera somente o histórico em memória.</p>
+            <p v-if="!summaryData.total" class="summary-note">Nenhum cartão corresponde aos filtros selecionados.</p>
+            <template v-else-if="summaryView==='distribution'">
+              <p class="summary-note">Cada linha mostra quantos cartões receberam exatamente aquela quantidade de avaliações em cada categoria. As colunas são independentes e somam o total de cartões da seleção.</p>
+              <div class="summary-scroll" role="region" aria-label="Distribuição por quantidade de avaliações" tabindex="0">
+                <table class="summary-table" id="summary-distribution">
+                  <thead><tr><th scope="col">Vezes marcado</th><th scope="col" class="s-remember">Lembro</th><th scope="col" class="s-partial">Lembro<br>parcialmente</th><th scope="col" class="s-forgot">Não lembro</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in summaryData.distribution" :key="row.times">
+                      <th scope="row">{{ formatSummary(row.times) }}</th>
+                      <td>{{ formatSummary(row.remember) }}</td>
+                      <td>{{ formatSummary(row.partial) }}</td>
+                      <td>{{ formatSummary(row.forgot) }}</td>
+                    </tr>
+                  </tbody>
+                  <tfoot><tr><th scope="row">Total de cartões</th><td>{{ formatSummary(summaryData.total) }}</td><td>{{ formatSummary(summaryData.total) }}</td><td>{{ formatSummary(summaryData.total) }}</td></tr></tfoot>
+                </table>
+              </div>
+            </template>
+            <template v-else-if="summaryView==='stages'">
+              <p class="summary-note">Cada cartão pertence a um único estágio, determinado pela melhor avaliação já registrada e pela quantidade de avaliações Lembro.</p>
+              <div class="summary-scroll" role="region" aria-label="Estágios de aprendizado" tabindex="0">
+                <table class="summary-table summary-stage-table" id="summary-stages">
+                  <thead><tr><th scope="col">Estágio de aprendizado</th><th scope="col">Cartões</th><th scope="col">%</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in summaryData.stages" :key="row.key">
+                      <th scope="row" :class="row.color">{{ row.label }}</th>
+                      <td class="s-count">{{ formatSummary(row.count) }}</td>
+                      <td class="stage-percent">{{ formatStagePercent(row.count) }}</td>
+                    </tr>
+                  </tbody>
+                  <tfoot><tr><th scope="row">Total de cartões</th><td>{{ formatSummary(summaryData.total) }}</td><td>100%</td></tr></tfoot>
+                </table>
+              </div>
+            </template>
+            <template v-else>
+              <p class="summary-note">Cada linha agrupa cartões com as mesmas três contagens acumuladas. Ex.: 2, 1, 0 significa duas vezes Lembro, uma vez Lembro parcialmente e nenhuma vez Não lembro.</p>
+              <div class="summary-scroll" role="region" aria-label="Grupos de cartões por contagens acumuladas" tabindex="0">
+                <table class="summary-table" id="summary-combinations">
+                  <thead><tr><th scope="col" class="s-remember">Lembro</th><th scope="col" class="s-partial">Lembro<br>parcialmente</th><th scope="col" class="s-forgot">Não lembro</th><th scope="col">Cartões</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in summaryData.combinations" :key="row.key">
+                      <td>{{ formatSummary(row.remember) }}</td>
+                      <td>{{ formatSummary(row.partial) }}</td>
+                      <td>{{ formatSummary(row.forgot) }}</td>
+                      <td class="s-count">{{ formatSummary(row.count) }}</td>
+                    </tr>
+                  </tbody>
+                  <tfoot><tr><th colspan="3" scope="row">Total de cartões</th><td>{{ formatSummary(summaryData.total) }}</td></tr></tfoot>
+                </table>
+              </div>
+            </template>
+            <p class="summary-note" style="margin-top:12px!important">Histórico acumulado de autoavaliações neste navegador, de todas as sessões. Respostas objetivas sem autoavaliação não contam como revisão. Cada cartão é contabilizado separadamente, inclusive palavras com mais de uma leitura ou sentido registrados separadamente. A opção Filtros selecionados usa os níveis HSK, o número de sílabas, o grupo de pronúncia e as opções de seleção escolhidos, inclusive antes de aplicar os filtros à sessão.</p>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer></v-spacer>
+            <v-btn color="primary" text @click="summaryOpen=false">Fechar</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
       <v-dialog v-model="confirmReset" max-width="420">
         <v-card class="panel"><v-card-title class="dialog-title">Iniciar nova sessão?</v-card-title>
           <v-card-text>O placar será zerado, os filtros serão aplicados e as palavras reordenadas com novos valores aleatórios. O histórico acumulado será mantido.</v-card-text>
@@ -634,6 +756,41 @@ function createHistoryStore() {
     }
   };
 }
+function summarizeStudy(items,history){
+  const distribution=new Map(),combinations=new Map();
+  const stages=[
+    {key:'unseen',label:'Nunca revisados',color:'stage-unseen',count:0},
+    {key:'forgot-only',label:'Sempre marcados como Não lembro',color:'s-forgot',count:0},
+    {key:'partial',label:'Pelo menos um Lembro parcialmente, sem Lembro',color:'s-partial',count:0},
+    {key:'remember-1',label:'Lembro exatamente uma vez',color:'s-remember',count:0},
+    {key:'remember-2',label:'Lembro exatamente duas vezes',color:'s-remember',count:0},
+    {key:'remember-3-plus',label:'Lembro três ou mais vezes',color:'s-remember',count:0}
+  ];
+  const rowFor=times=>{
+    if(!distribution.has(times))distribution.set(times,{times,remember:0,partial:0,forgot:0});
+    return distribution.get(times);
+  };
+  let studied=0,attempts=0;
+  for(const card of items){
+    const [forgot,partial,remember]=history[card.historyKey]||[0,0,0];
+    const total=forgot+partial+remember;
+    const stage=remember>=3?5:remember===2?4:remember===1?3:partial>0?2:forgot>0?1:0;
+    stages[stage].count++;
+    if(total>0)studied++;
+    attempts+=total;
+    rowFor(remember).remember++;
+    rowFor(partial).partial++;
+    rowFor(forgot).forgot++;
+    const key=[remember,partial,forgot].join(':');
+    if(!combinations.has(key))combinations.set(key,{key,remember,partial,forgot,total,count:0});
+    combinations.get(key).count++;
+  }
+  return {total:items.length,studied,unseen:items.length-studied,attempts,stages,
+    distribution:[...distribution.values()].sort((a,b)=>a.times-b.times),
+    combinations:[...combinations.values()].sort((a,b)=>a.total-b.total||a.remember-b.remember||a.partial-b.partial||a.forgot-b.forgot)};
+}
+const summaryNumber=new Intl.NumberFormat('pt-BR');
+const summaryPercent=new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1});
 function rankCards(items,history){
   return items.map(card=>{
     const [forgot,partial,remember]=history[card.historyKey]||[0,0,0];
@@ -711,9 +868,13 @@ function initGame(vuetify){
    choiceTotal:0,choiceCorrect:0,
    speed:[1,.85,.7].includes(settings.speed)?settings.speed:1,
    playing:false,playingLabel:'',audioError:'',audioReady:false,
-   debugMode:false,confirmReset:false
+   debugMode:false,confirmReset:false,summaryOpen:false,summaryScope:'all',summaryView:'distribution'
   },
   computed:{
+      summaryData(){
+        const items=this.summaryScope==='filtered'?filterCards(this.draftFilter):cards;
+        return summarizeStudy(items,this.wordHistory);
+      },
    draftFilter(){return {levels:levels.filter(l=>this.draftLevels.includes(l)),syllables:this.draftSyllables,group:this.draftGroup,strict:this.draftStrict,safe:this.draftSafe};},
    filtersDirty(){return JSON.stringify(this.activeFilter)!==JSON.stringify(this.draftFilter);},
    draftCount(){return filterCards(this.draftFilter).length;},
@@ -763,6 +924,14 @@ function initGame(vuetify){
    revalidateGroup(){if(this.draftGroup&&!this.groupOptions.some(g=>g.name===this.draftGroup))this.draftGroup='';},
    toggleLevel(level,value){if(value&&!this.draftLevels.includes(level))this.draftLevels.push(level);else if(!value)this.draftLevels=this.draftLevels.filter(l=>l!==level);this.revalidateGroup();},
    optionLabel(c){return labelFor(c,this.promptField);},
+      formatSummary(value){return summaryNumber.format(value);},
+      formatStagePercent(count){return summaryPercent.format(this.summaryData.total?count/this.summaryData.total:0);},
+      openSummary(){
+        const latest=historyStore.latest();
+        if(latest!==null)this.wordHistory=latest;
+        this.historyMode=historyStore.getMode();
+        this.summaryOpen=true;
+      },
    statsFor(key){const [forgot,partial,remember]=this.wordHistory[key]||[0,0,0];return {forgot,partial,remember,total:forgot+partial+remember};},
    chooseField(){
     this.stopAudio();
